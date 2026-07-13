@@ -105,7 +105,7 @@ Status ExternalCameraOfflineSession::processCaptureResult(std::shared_ptr<HalReq
         StreamBuffer& outputBuffer = result.outputBuffers[i];
         outputBuffer.streamId = req->buffers[i].streamId;
         outputBuffer.bufferId = req->buffers[i].bufferId;
-        if (req->buffers[i].fenceTimeout) {
+        if (req->buffers[i].fenceTimeout || req->buffers[i].bufferError) {
             outputBuffer.status = BufferStatus::ERROR;
             if (req->buffers[i].acquireFence >= 0) {
                 native_handle_t* handle = native_handle_create(/*numFds*/ 1, /*numInts*/ 0);

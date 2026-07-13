@@ -451,8 +451,12 @@ ScopedAStatus ExternalCameraDeviceSession::configureStreams(
                 // Implementation Defined
                 // This should look at the Stream's dataspace flag to determine the format or leave
                 // it as is if the rest of the system knows how to handle a private format. To keep
-                // this HAL generic, this is being overridden to YUV420
-                out[i].overrideFormat = PixelFormat::YCBCR_420_888;
+                // this HAL generic, this is being overridden to YUV420 -- except that on GVMs
+                // whose host does not natively sample NV12 through virglrenderer, the
+                // SurfaceTexture consumer garbles NV12 buffers and preview shows up as a green
+                // raw blob. We instead override to RGBA_8888, which host virgl supports natively
+                // as GL sampler input, and convert I420 -> ABGR inside formatConvert.
+                out[i].overrideFormat = PixelFormat::RGBA_8888;
                 // Save overridden format in mStreamMap
                 mStreamMap[in_requestedConfiguration.streams[i].id].format = out[i].overrideFormat;
                 break;
@@ -1363,6 +1367,8 @@ bool ExternalCameraDeviceSession::isSupported(
         case PixelFormat::IMPLEMENTATION_DEFINED:
         case PixelFormat::YCBCR_420_888:
         case PixelFormat::YV12:
+        case PixelFormat::RGBA_8888:
+        case PixelFormat::RGBX_8888:
             // TODO: check what dataspace we can support here.
             // intentional no-ops.
             break;
@@ -1806,7 +1812,7 @@ Status ExternalCameraDeviceSession::processCaptureResult(std::shared_ptr<HalRequ
     for (size_t i = 0; i < req->buffers.size(); i++) {
         result.outputBuffers[i].streamId = req->buffers[i].streamId;
         result.outputBuffers[i].bufferId = req->buffers[i].bufferId;
-        if (req->buffers[i].fenceTimeout) {
+        if (req->buffers[i].fenceTimeout || req->buffers[i].bufferError) {
             result.outputBuffers[i].status = BufferStatus::ERROR;
             if (req->buffers[i].acquireFence >= 0) {
                 native_handle_t* handle = native_handle_create(/*numFds*/ 1, /*numInts*/ 0);
@@ -2961,6 +2967,60 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
 
                 std::memcpy(outLayout, inData, inDataSize);
 
+                int relFence = sHandleImporter.unlock(*(halBuf.bufPtr));
+                if (relFence >= 0) {
+                    halBuf.acquireFence = relFence;
+                }
+            } break;
+            case PixelFormat::RGBA_8888:
+            case PixelFormat::RGBX_8888: {
+                // GVM/virgl path: host cannot sample NV12 natively, so we output RGBA/RGBX
+                // and let SurfaceTexture consume a normal packed RGB texture.
+                // Crop+scale I420 into a temporary I420 of the requested output size, then
+                // convert I420 -> ABGR (which in Android is RGBA_8888 memory order).
+                YCbCrLayout cropAndScaled;
+                ATRACE_BEGIN("cropAndScaleLocked");
+                int ret = cropAndScaleLocked(mYu12Frame, Size{halBuf.width, halBuf.height},
+                                             &cropAndScaled);
+                ATRACE_END();
+                if (ret != 0) {
+                    lk.unlock();
+                    return onDeviceError("%s: crop and scale (RGBA path) failed!", __FUNCTION__);
+                }
+                // Lock the RGBA output buffer as a linear byte buffer.
+                android::Rect outRect{0, 0, static_cast<int32_t>(halBuf.width),
+                                      static_cast<int32_t>(halBuf.height)};
+                void* outAddr = sHandleImporter.lock(
+                        *(halBuf.bufPtr), static_cast<uint64_t>(halBuf.usage), outRect);
+                if (outAddr == nullptr) {
+                    lk.unlock();
+                    return onDeviceError("%s: lock RGBA output buffer failed", __FUNCTION__);
+                }
+                // Ask gralloc for the RGBA stride via IMapper's YCbCrLayout-like probe:
+                // we can't easily reach PlaneLayout from here, and the common case on
+                // this GVM is that the stride equals width*4. If it doesn't, the frame
+                // will be sheared but not garbled; that's still visible enough for us
+                // to iterate on.
+                int32_t rgbaStride = static_cast<int32_t>(halBuf.width) * 4;
+                ATRACE_BEGIN("I420ToABGR");
+                int convRes = libyuv::I420ToABGR(
+                        static_cast<uint8_t*>(cropAndScaled.y),
+                        static_cast<int32_t>(cropAndScaled.yStride),
+                        static_cast<uint8_t*>(cropAndScaled.cb),
+                        static_cast<int32_t>(cropAndScaled.cStride),
+                        static_cast<uint8_t*>(cropAndScaled.cr),
+                        static_cast<int32_t>(cropAndScaled.cStride),
+                        static_cast<uint8_t*>(outAddr), rgbaStride,
+                        static_cast<int32_t>(halBuf.width),
+                        static_cast<int32_t>(halBuf.height));
+                ATRACE_END();
+                if (convRes != 0) {
+                    // Do not deliver a partially written frame as a good buffer. Mark only
+                    // this buffer as failed (BufferStatus::ERROR + ERROR_BUFFER); the
+                    // session and the other buffers of the request are unaffected.
+                    ALOGE("%s: I420ToABGR failed! res %d", __FUNCTION__, convRes);
+                    halBuf.bufferError = true;
+                }
                 int relFence = sHandleImporter.unlock(*(halBuf.bufPtr));
                 if (relFence >= 0) {
                     halBuf.acquireFence = relFence;

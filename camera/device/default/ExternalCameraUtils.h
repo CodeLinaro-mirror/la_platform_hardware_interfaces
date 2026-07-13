@@ -209,6 +209,10 @@ struct HalStreamBuffer {
     buffer_handle_t* bufPtr;
     int acquireFence;
     bool fenceTimeout;
+    // Set when the output conversion for this buffer failed. Reported to the
+    // framework as BufferStatus::ERROR / ErrorCode::ERROR_BUFFER, like fenceTimeout,
+    // but kept separate so the name matches the cause.
+    bool bufferError = false;
 };
 
 struct HalRequest {
