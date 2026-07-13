@@ -2778,7 +2778,9 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
         return false;
     };
 
-    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16) {
+    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_Z16 &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_UYVY) {
         return onDeviceError("%s: do not support V4L2 format %c%c%c%c", __FUNCTION__,
                              req->frameIn->mFourcc & 0xFF, (req->frameIn->mFourcc >> 8) & 0xFF,
                              (req->frameIn->mFourcc >> 16) & 0xFF,
@@ -2850,6 +2852,43 @@ bool ExternalCameraDeviceSession::OutputThread::threadLoop() {
         if (res != 0) {
             // For some webcam, the first few V4L2 frames might be malformed...
             ALOGE("%s: Convert V4L2 frame to YU12 failed! res %d", __FUNCTION__, res);
+
+            ATRACE_BEGIN("Wait for BufferRequest done");
+            res = waitForBufferRequestDone(&req->buffers);
+            ATRACE_END();
+
+            lk.unlock();
+            Status st = parent->processCaptureRequestError(req);
+            if (st != Status::OK) {
+                return onDeviceError("%s: failed to process capture request error!", __FUNCTION__);
+            }
+            signalRequestDone();
+            return true;
+        }
+    } else if (req->frameIn->mFourcc == V4L2_PIX_FMT_UYVY) {
+        // Vendor extension: raw YUV 4:2:2 packed (UYVY) -> I420 via libyuv.
+        // UYVY stride = width * 2 bytes.
+        // UYVY is 2 bytes per pixel. The V4L2 mapping is only bytesused long, so
+        // refuse a short frame instead of reading past the end of the mapping.
+        const size_t uyvyFrameSize =
+                static_cast<size_t>(mYu12Frame->mWidth) * 2 * mYu12Frame->mHeight;
+        res = -1;
+        ATRACE_BEGIN("UYVYtoI420");
+        if (inDataSize < uyvyFrameSize) {
+            ALOGE("%s: UYVY frame too short: %zu bytes, need %zu", __FUNCTION__, inDataSize,
+                  uyvyFrameSize);
+        } else {
+            res = libyuv::UYVYToI420(
+                    inData, /*src_stride_uyvy*/ mYu12Frame->mWidth * 2,
+                    static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
+                    static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
+                    static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride,
+                    mYu12Frame->mWidth, mYu12Frame->mHeight);
+        }
+        ATRACE_END();
+
+        if (res != 0) {
+            ALOGE("%s: UYVYToI420 failed! res %d", __FUNCTION__, res);
 
             ATRACE_BEGIN("Wait for BufferRequest done");
             res = waitForBufferRequestDone(&req->buffers);
