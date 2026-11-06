@@ -44,6 +44,7 @@ const int kDefaultNumVideoBuffer = 4;
 const int kDefaultNumStillBuffer = 2;
 const int kDefaultOrientation = 0;  // suitable for natural landscape displays like tablet/TV
                                     // For phone devices 270 is better
+const uint8_t kDefaultLensFacing = ANDROID_LENS_FACING_EXTERNAL;
 }  // anonymous namespace
 
 const char* ExternalCameraConfig::kDefaultCfgPath = "/vendor/etc/external_camera_config.xml";
@@ -182,6 +183,22 @@ ExternalCameraConfig ExternalCameraConfig::loadFromCfg(const char* cfgPath) {
         ret.orientation = orientation->IntAttribute("degree", /*Default*/ kDefaultOrientation);
     }
 
+    XMLElement* lensFacing = deviceCfg->FirstChildElement("LensFacing");
+    if (lensFacing != nullptr) {
+        const char* value = lensFacing->Attribute("value");
+        std::string facing = (value != nullptr) ? value : "";
+        if (facing == "back") {
+            ret.lensFacing = ANDROID_LENS_FACING_BACK;
+        } else if (facing == "front") {
+            ret.lensFacing = ANDROID_LENS_FACING_FRONT;
+        } else if (facing == "external") {
+            ret.lensFacing = ANDROID_LENS_FACING_EXTERNAL;
+        } else {
+            ALOGW("%s: unknown lens facing \"%s\", using external", __FUNCTION__,
+                  facing.c_str());
+        }
+    }
+
     ALOGI("%s: external camera cfg loaded: maxJpgBufSize %d,"
           " num video buffers %d, num still buffers %d, orientation %d",
           __FUNCTION__, ret.maxJpegBufSize, ret.numVideoBuffers, ret.numStillBuffers,
@@ -196,6 +213,7 @@ ExternalCameraConfig ExternalCameraConfig::loadFromCfg(const char* cfgPath) {
     }
     ALOGI("%s: minStreamSize: %dx%d", __FUNCTION__, ret.minStreamSize.width,
           ret.minStreamSize.height);
+    ALOGI("%s: lens facing: %d", __FUNCTION__, ret.lensFacing);
     for (const auto& sz : ret.extraOutputSizes) {
         ALOGI("%s: extra output size: %dx%d", __FUNCTION__, sz.width, sz.height);
     }
@@ -237,7 +255,8 @@ ExternalCameraConfig::ExternalCameraConfig()
       numVideoBuffers(kDefaultNumVideoBuffer),
       numStillBuffers(kDefaultNumStillBuffer),
       depthEnabled(false),
-      orientation(kDefaultOrientation) {
+      orientation(kDefaultOrientation),
+      lensFacing(kDefaultLensFacing) {
     fpsLimits.push_back({/* size */ {/* width */ 640, /* height */ 480}, /* fpsUpperBound */ 30.0});
     fpsLimits.push_back({/* size */ {/* width */ 1280, /* height */ 720}, /* fpsUpperBound */ 7.5});
     fpsLimits.push_back(

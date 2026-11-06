@@ -112,6 +112,10 @@ struct ExternalCameraConfig {
     // The value of android.sensor.orientation
     int32_t orientation;
 
+    // The value of android.lens.facing (ANDROID_LENS_FACING_*), from
+    // <LensFacing value="external|back|front"/>. Defaults to EXTERNAL.
+    uint8_t lensFacing;
+
   private:
     ExternalCameraConfig();
     static bool updateFpsList(tinyxml2::XMLElement* fpsList, std::vector<FpsLimitation>& fpsLimits);
