@@ -362,6 +362,9 @@ ScopedAStatus ExternalCameraDeviceSession::configureStreams(
     // Find the smallest format that matches the desired aspect ratio and is wide/high enough
     SupportedV4L2Format v4l2Fmt{.width = 0, .height = 0};
     for (const auto& fmt : mSupportedFormats) {
+        if (fmt.derived) {
+            continue;  // produced by crop/scale, not a V4L2 capture format
+        }
         uint32_t dim = (mCroppingType == VERTICAL) ? fmt.width : fmt.height;
         if (dim >= maxDim) {
             float aspectRatio = ASPECT_RATIO(fmt);
@@ -377,6 +380,9 @@ ScopedAStatus ExternalCameraDeviceSession::configureStreams(
     if (v4l2Fmt.width == 0) {
         // Cannot find exact good aspect ratio candidate, try to find a close one
         for (const auto& fmt : mSupportedFormats) {
+            if (fmt.derived) {
+                continue;
+            }
             uint32_t dim = (mCroppingType == VERTICAL) ? fmt.width : fmt.height;
             if (dim >= maxDim) {
                 float aspectRatio = ASPECT_RATIO(fmt);

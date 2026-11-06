@@ -82,6 +82,9 @@ class ExternalCameraDevice : public BnCameraDevice {
     // Init supported w/h/format/fps in mSupportedFormats. Caller still owns fd
     void initSupportedFormatsLocked(int fd);
 
+    // Append mCfg.extraOutputSizes to mSupportedFormats as derived formats.
+    void addDerivedOutputFormatsLocked();
+
     // Calls into virtual member function. Do not use it in constructor
     status_t initCameraCharacteristics();
     // Init available capabilities keys

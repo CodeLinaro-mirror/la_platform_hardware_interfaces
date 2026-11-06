@@ -161,6 +161,20 @@ ExternalCameraConfig ExternalCameraConfig::loadFromCfg(const char* cfgPath) {
                 static_cast<int32_t>(minStreamSize->UnsignedAttribute("height", /*Default*/ 0))};
     }
 
+    XMLElement* extraSizes = deviceCfg->FirstChildElement("ExtraOutputSizes");
+    if (extraSizes != nullptr) {
+        for (XMLElement* sz = extraSizes->FirstChildElement("Size"); sz != nullptr;
+             sz = sz->NextSiblingElement("Size")) {
+            int32_t w = static_cast<int32_t>(sz->UnsignedAttribute("width", /*Default*/ 0));
+            int32_t h = static_cast<int32_t>(sz->UnsignedAttribute("height", /*Default*/ 0));
+            if (w <= 0 || h <= 0 || (w & 1) || (h & 1)) {
+                ALOGW("%s: ignoring invalid extra output size %dx%d", __FUNCTION__, w, h);
+                continue;
+            }
+            ret.extraOutputSizes.push_back({w, h});
+        }
+    }
+
     XMLElement* orientation = deviceCfg->FirstChildElement("Orientation");
     if (orientation == nullptr) {
         ALOGI("%s: no sensor orientation specified", __FUNCTION__);
@@ -182,6 +196,9 @@ ExternalCameraConfig ExternalCameraConfig::loadFromCfg(const char* cfgPath) {
     }
     ALOGI("%s: minStreamSize: %dx%d", __FUNCTION__, ret.minStreamSize.width,
           ret.minStreamSize.height);
+    for (const auto& sz : ret.extraOutputSizes) {
+        ALOGI("%s: extra output size: %dx%d", __FUNCTION__, sz.width, sz.height);
+    }
     return ret;
 }
 
