@@ -104,8 +104,17 @@ struct ExternalCameraConfig {
     // Minimum output stream size
     Size minStreamSize;
 
+    // Additional output sizes to advertise, produced by cropping/scaling the
+    // largest V4L2 format (<ExtraOutputSizes><Size width="" height=""/></...>).
+    // Useful for devices that report a single non-standard size.
+    std::vector<Size> extraOutputSizes;
+
     // The value of android.sensor.orientation
     int32_t orientation;
+
+    // The value of android.lens.facing (ANDROID_LENS_FACING_*), from
+    // <LensFacing value="external|back|front"/>. Defaults to EXTERNAL.
+    uint8_t lensFacing;
 
   private:
     ExternalCameraConfig();
@@ -132,6 +141,10 @@ struct SupportedV4L2Format {
         double getFramesPerSecond() const;  // FPS as double.        Ex: 30.0
     };
     std::vector<FrameRate> frameRates;
+    // True for an output size that the V4L2 device does not offer itself but the
+    // HAL produces by cropping/scaling a larger V4L2 format (see
+    // ExternalCameraConfig::extraOutputSizes). Never used to configure V4L2.
+    bool derived = false;
 };
 
 // A Base class with basic information about a frame
@@ -209,6 +222,10 @@ struct HalStreamBuffer {
     buffer_handle_t* bufPtr;
     int acquireFence;
     bool fenceTimeout;
+    // Set when the output conversion for this buffer failed. Reported to the
+    // framework as BufferStatus::ERROR / ErrorCode::ERROR_BUFFER, like fenceTimeout,
+    // but kept separate so the name matches the cause.
+    bool bufferError = false;
 };
 
 struct HalRequest {

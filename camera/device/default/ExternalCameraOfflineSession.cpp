@@ -105,7 +105,7 @@ Status ExternalCameraOfflineSession::processCaptureResult(std::shared_ptr<HalReq
         StreamBuffer& outputBuffer = result.outputBuffers[i];
         outputBuffer.streamId = req->buffers[i].streamId;
         outputBuffer.bufferId = req->buffers[i].bufferId;
-        if (req->buffers[i].fenceTimeout) {
+        if (req->buffers[i].fenceTimeout || req->buffers[i].bufferError) {
             outputBuffer.status = BufferStatus::ERROR;
             if (req->buffers[i].acquireFence >= 0) {
                 native_handle_t* handle = native_handle_create(/*numFds*/ 1, /*numInts*/ 0);
@@ -389,7 +389,9 @@ bool ExternalCameraOfflineSession::OutputThread::threadLoop() {
         return false;
     };
 
-    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG && req->frameIn->mFourcc != V4L2_PIX_FMT_Z16) {
+    if (req->frameIn->mFourcc != V4L2_PIX_FMT_MJPEG &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_Z16 &&
+        req->frameIn->mFourcc != V4L2_PIX_FMT_UYVY) {
         return onDeviceError("%s: do not support V4L2 format %c%c%c%c", __FUNCTION__,
                              req->frameIn->mFourcc & 0xFF, (req->frameIn->mFourcc >> 8) & 0xFF,
                              (req->frameIn->mFourcc >> 16) & 0xFF,
@@ -426,6 +428,37 @@ bool ExternalCameraOfflineSession::OutputThread::threadLoop() {
         if (convRes != 0) {
             // For some webcam, the first few V4L2 frames might be malformed...
             ALOGE("%s: Convert V4L2 frame to YU12 failed! res %d", __FUNCTION__, convRes);
+            lk.unlock();
+            Status st = parent->processCaptureRequestError(req);
+            if (st != Status::OK) {
+                return onDeviceError("%s: failed to process capture request error!", __FUNCTION__);
+            }
+            signalRequestDone();
+            return true;
+        }
+    } else if (req->frameIn->mFourcc == V4L2_PIX_FMT_UYVY) {
+        // Vendor extension: raw UYVY -> I420.
+        // UYVY is 2 bytes per pixel. The V4L2 mapping is only bytesused long, so
+        // refuse a short frame instead of reading past the end of the mapping.
+        const size_t uyvyFrameSize =
+                static_cast<size_t>(mYu12Frame->mWidth) * 2 * mYu12Frame->mHeight;
+        int convRes = -1;
+        ATRACE_BEGIN("UYVYtoI420");
+        if (inDataSize < uyvyFrameSize) {
+            ALOGE("%s: UYVY frame too short: %zu bytes, need %zu", __FUNCTION__, inDataSize,
+                  uyvyFrameSize);
+        } else {
+            convRes = libyuv::UYVYToI420(
+                    inData, /*src_stride_uyvy*/ mYu12Frame->mWidth * 2,
+                    static_cast<uint8_t*>(mYu12FrameLayout.y), mYu12FrameLayout.yStride,
+                    static_cast<uint8_t*>(mYu12FrameLayout.cb), mYu12FrameLayout.cStride,
+                    static_cast<uint8_t*>(mYu12FrameLayout.cr), mYu12FrameLayout.cStride,
+                    mYu12Frame->mWidth, mYu12Frame->mHeight);
+        }
+        ATRACE_END();
+
+        if (convRes != 0) {
+            ALOGE("%s: UYVYToI420 failed! res %d", __FUNCTION__, convRes);
             lk.unlock();
             Status st = parent->processCaptureRequestError(req);
             if (st != Status::OK) {

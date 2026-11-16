@@ -39,8 +39,10 @@ namespace {
 // Other formats to consider in the future:
 // * V4L2_PIX_FMT_YVU420 (== YV12)
 // * V4L2_PIX_FMT_YVYU (YVYU: can be converted to YV12 or other YUV420_888 formats)
-const std::array<uint32_t, /*size*/ 2> kSupportedFourCCs{
-        {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_Z16}};  // double braces required in C++11
+// Vendor extension (Qualcomm virtio-camera): accept raw YUV 4:2:2 packed
+// fourccs (UYVY) that real backends emit without MJPEG transcoding.
+const std::array<uint32_t, /*size*/ 3> kSupportedFourCCs{
+        {V4L2_PIX_FMT_MJPEG, V4L2_PIX_FMT_Z16, V4L2_PIX_FMT_UYVY}};  // double braces required in C++11
 
 constexpr int MAX_RETRY = 5;                  // Allow retry v4l2 open failures a few times.
 constexpr int OPEN_RETRY_SLEEP_US = 100'000;  // 100ms * MAX_RETRY = 0.5 seconds
@@ -332,6 +334,7 @@ status_t ExternalCameraDevice::initAvailableCapabilities(
                 hasDepth = true;
                 break;
             case V4L2_PIX_FMT_MJPEG:
+            case V4L2_PIX_FMT_UYVY:
                 hasColor = true;
                 break;
             default:
@@ -420,7 +423,7 @@ status_t ExternalCameraDevice::initDefaultCharsKeys(
     const uint8_t opticalStabilizationMode = ANDROID_LENS_OPTICAL_STABILIZATION_MODE_OFF;
     UPDATE(ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, &opticalStabilizationMode, 1);
 
-    const uint8_t facing = ANDROID_LENS_FACING_EXTERNAL;
+    const uint8_t facing = mCfg.lensFacing;
     UPDATE(ANDROID_LENS_FACING, &facing, 1);
 
     // android.noiseReduction
@@ -630,6 +633,7 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
         ALOGE("%s: Init supported format list failed", __FUNCTION__);
         return UNKNOWN_ERROR;
     }
+    addDerivedOutputFormatsLocked();
 
     bool hasDepth = false;
     bool hasColor = false;
@@ -646,6 +650,7 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
                 hasDepth = true;
                 break;
             case V4L2_PIX_FMT_MJPEG:
+            case V4L2_PIX_FMT_UYVY:
                 hasColor = true;
                 break;
             default:
@@ -690,6 +695,9 @@ status_t ExternalCameraDevice::initOutputCharsKeys(
 
     SupportedV4L2Format maximumFormat{.width = 0, .height = 0};
     for (const auto& supportedFormat : mSupportedFormats) {
+        if (supportedFormat.derived) {
+            continue;  // the active array is the largest real V4L2 format
+        }
         if (supportedFormat.width >= maximumFormat.width &&
             supportedFormat.height >= maximumFormat.height) {
             maximumFormat = supportedFormat;
@@ -722,7 +730,15 @@ status_t ExternalCameraDevice::initOutputCharsKeysByFormat(
     std::vector<int64_t> stallDurations;
 
     for (const auto& supportedFormat : mSupportedFormats) {
-        if (supportedFormat.fourcc != fourcc) {
+        // Vendor extension: when registering color (non-depth) capability,
+        // accept any non-depth fourcc (MJPEG and raw YUV like UYVY are
+        // both decoded internally to I420), since HAL exposes only a
+        // unified set of HAL pixel formats (BLOB/YCbCr_420_888/...).
+        bool isColorReq = (fourcc != V4L2_PIX_FMT_Z16);
+        bool isColorFmt = (supportedFormat.fourcc != V4L2_PIX_FMT_Z16);
+        bool match = (supportedFormat.fourcc == fourcc) ||
+                     (isColorReq && isColorFmt);
+        if (!match) {
             // Skip 4CCs not meant for the halFormats
             continue;
         }
@@ -818,6 +834,11 @@ void ExternalCameraDevice::getFrameRateList(int fd, double fpsUpperBound,
             .height = static_cast<__u32>(format->height),
     };
 
+    ALOGV("%s: fourcc=%c%c%c%c %dx%d fpsUpper=%f", __FUNCTION__,
+          format->fourcc & 0xFF, (format->fourcc >> 8) & 0xFF,
+          (format->fourcc >> 16) & 0xFF, (format->fourcc >> 24) & 0xFF,
+          format->width, format->height, fpsUpperBound);
+
     for (frameInterval.index = 0;
          TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_ENUM_FRAMEINTERVALS, &frameInterval)) == 0;
          ++frameInterval.index) {
@@ -829,11 +850,6 @@ void ExternalCameraDevice::getFrameRateList(int fd, double fpsUpperBound,
                 if (framerate > fpsUpperBound) {
                     continue;
                 }
-                ALOGV("index:%d, format:%c%c%c%c, w %d, h %d, framerate %f", frameInterval.index,
-                      frameInterval.pixel_format & 0xFF, (frameInterval.pixel_format >> 8) & 0xFF,
-                      (frameInterval.pixel_format >> 16) & 0xFF,
-                      (frameInterval.pixel_format >> 24) & 0xFF, frameInterval.width,
-                      frameInterval.height, framerate);
                 format->frameRates.push_back(fr);
             }
         }
@@ -887,9 +903,6 @@ std::vector<SupportedV4L2Format> ExternalCameraDevice::getCandidateSupportedForm
     int ret = 0;
     while (ret == 0) {
         ret = TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_ENUM_FMT, &fmtdesc));
-        ALOGV("index:%d,ret:%d, format:%c%c%c%c", fmtdesc.index, ret, fmtdesc.pixelformat & 0xFF,
-              (fmtdesc.pixelformat >> 8) & 0xFF, (fmtdesc.pixelformat >> 16) & 0xFF,
-              (fmtdesc.pixelformat >> 24) & 0xFF);
 
         if (ret != 0 || (fmtdesc.flags & V4L2_FMT_FLAG_EMULATED)) {
             // Skip if IOCTL failed, or if the format is emulated
@@ -905,23 +918,19 @@ std::vector<SupportedV4L2Format> ExternalCameraDevice::getCandidateSupportedForm
 
         // Found supported format
         v4l2_frmsizeenum frameSize{.index = 0, .pixel_format = fmtdesc.pixelformat};
-        for (; TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_ENUM_FRAMESIZES, &frameSize)) == 0;
-             ++frameSize.index) {
+        while (TEMP_FAILURE_RETRY(ioctl(fd, VIDIOC_ENUM_FRAMESIZES, &frameSize)) == 0) {
             if (frameSize.type == V4L2_FRMSIZE_TYPE_DISCRETE) {
-                ALOGV("index:%d, format:%c%c%c%c, w %d, h %d", frameSize.index,
-                      fmtdesc.pixelformat & 0xFF, (fmtdesc.pixelformat >> 8) & 0xFF,
-                      (fmtdesc.pixelformat >> 16) & 0xFF, (fmtdesc.pixelformat >> 24) & 0xFF,
-                      frameSize.discrete.width, frameSize.discrete.height);
-
                 // Disregard h > w formats so all aspect ratio (h/w) <= 1.0
                 // This will simplify the crop/scaling logic down the road
                 if (frameSize.discrete.height > frameSize.discrete.width) {
+                    ++frameSize.index;
                     continue;
                 }
 
                 // Discard all formats which is smaller than minStreamSize
                 if (frameSize.discrete.width < minStreamSize.width ||
                     frameSize.discrete.height < minStreamSize.height) {
+                    ++frameSize.index;
                     continue;
                 }
 
@@ -936,11 +945,92 @@ std::vector<SupportedV4L2Format> ExternalCameraDevice::getCandidateSupportedForm
                     updateFpsBounds(fd, cropType, fpsLimits, format, outFmts);
                 }
             }
+            ++frameSize.index;
         }
         fmtdesc.index++;
     }
     trimSupportedFormats(cropType, &outFmts);
     return outFmts;
+}
+
+void ExternalCameraDevice::addDerivedOutputFormatsLocked() {
+    if (mCfg.extraOutputSizes.empty()) {
+        return;
+    }
+
+    // The source is the largest real color format; derived outputs are cropped and
+    // scaled from it by the output thread, so they share its frame rates.
+    const SupportedV4L2Format* src = nullptr;
+    for (const auto& fmt : mSupportedFormats) {
+        if (fmt.derived || fmt.fourcc == V4L2_PIX_FMT_Z16) {
+            continue;
+        }
+        if (src == nullptr || static_cast<int64_t>(fmt.width) * fmt.height >
+                                      static_cast<int64_t>(src->width) * src->height) {
+            src = &fmt;
+        }
+    }
+    if (src == nullptr) {
+        ALOGW("%s: no color format to derive extra output sizes from", __FUNCTION__);
+        return;
+    }
+    const SupportedV4L2Format source = *src;
+    const float srcAr = ASPECT_RATIO(source);
+
+    std::vector<SupportedV4L2Format> derivedFmts;
+    for (const auto& sz : mCfg.extraOutputSizes) {
+        bool exists = false;
+        for (const auto& fmt : mSupportedFormats) {
+            if (fmt.fourcc != V4L2_PIX_FMT_Z16 && fmt.width == sz.width &&
+                fmt.height == sz.height) {
+                exists = true;
+                break;
+            }
+        }
+        for (const auto& fmt : derivedFmts) {
+            if (fmt.width == sz.width && fmt.height == sz.height) {
+                exists = true;
+                break;
+            }
+        }
+        if (exists) {
+            continue;
+        }
+        if (sz.width > source.width || sz.height > source.height) {
+            ALOGW("%s: extra output size %dx%d is larger than source %dx%d, ignored",
+                  __FUNCTION__, sz.width, sz.height, source.width, source.height);
+            continue;
+        }
+        if (sz.width < mCfg.minStreamSize.width || sz.height < mCfg.minStreamSize.height) {
+            ALOGW("%s: extra output size %dx%d is below the minimum stream size, ignored",
+                  __FUNCTION__, sz.width, sz.height);
+            continue;
+        }
+        const float ar = ASPECT_RATIO(sz);
+        const bool croppable = isAspectRatioClose(ar, srcAr) ||
+                               (mCroppingType == VERTICAL && ar > srcAr) ||
+                               (mCroppingType == HORIZONTAL && ar < srcAr);
+        if (!croppable) {
+            ALOGW("%s: extra output size %dx%d cannot be cropped %s from %dx%d, ignored",
+                  __FUNCTION__, sz.width, sz.height,
+                  mCroppingType == VERTICAL ? "vertically" : "horizontally", source.width,
+                  source.height);
+            continue;
+        }
+        SupportedV4L2Format fmt{.width = sz.width, .height = sz.height, .fourcc = source.fourcc};
+        fmt.frameRates = source.frameRates;
+        fmt.derived = true;
+        derivedFmts.push_back(fmt);
+        ALOGI("%s: advertising derived output size %dx%d (from %dx%d)", __FUNCTION__,
+              sz.width, sz.height, source.width, source.height);
+    }
+
+    if (derivedFmts.empty()) {
+        return;
+    }
+    mSupportedFormats.insert(mSupportedFormats.end(), derivedFmts.begin(), derivedFmts.end());
+    // Restore the width/height ordering the session relies on.
+    trimSupportedFormats(mCroppingType, &mSupportedFormats);
 }
 
 void ExternalCameraDevice::trimSupportedFormats(CroppingType cropType,
