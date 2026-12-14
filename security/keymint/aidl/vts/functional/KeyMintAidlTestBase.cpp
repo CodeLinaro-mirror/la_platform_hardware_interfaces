@@ -1776,57 +1776,43 @@ int get_vsr_api_level() {
     return vendor_api_level;
 }
 
-int get_board_api_level_or_fail() {
-    int board_api_level =
-            ::android::base::GetIntProperty("ro.board.api_level", PROPERTY_NOT_FOUND);
-    // `ro.board.api_level` must be populated for Android 14 QPR3 and later.
-    // See https://source.android.com/docs/core/architecture/api-flags.
-    EXPECT_NE(board_api_level, PROPERTY_NOT_FOUND) << "Could not find ro.board.api_level";
-    return board_api_level;
-}
+int get_board_or_vndk_api_level_or_fail() {
+    // `ro.board.api_level` is set automatically by the build system for vendor partitions built
+    // on Android 14 QPR3 (202404) and later. See
+    // https://source.android.com/docs/core/architecture/api-flags.
+    if (!::android::base::GetProperty("ro.board.api_level", "").empty()) {
+        int board_api_level = ::android::base::GetIntProperty("ro.board.api_level", -1);
+        EXPECT_GT(board_api_level, 0) << "Invalid ro.board.api_level";
+        return board_api_level;
+    }
 
-int get_board_api_level_if_available() {
-    return ::android::base::GetIntProperty("ro.board.api_level", PROPERTY_NOT_FOUND);
+    // Vendor partitions built before Android 14 QPR3 may legitimately omit `ro.board.api_level`
+    // (disallowed on non-GRF builds, optional on GRF builds), and `init` does not backfill it
+    // across system upgrades. Fall back to `ro.vndk.version` via
+    // `AVendorSupport_getVendorApiLevel()` (which returns 0 when unset) only when
+    // `AVendorSupport_getFirstVendorApiLevel()` is pre-14 QPR3.
+    int first_vendor_api_level = AVendorSupport_getFirstVendorApiLevel();
+    if (first_vendor_api_level > 0 &&
+        first_vendor_api_level < AVendorSupport_getVendorApiLevelOf(__ANDROID_API_V__)) {
+        int vndk_version = AVendorSupport_getVendorApiLevel();
+        // Android 15's libvendorsupport does not normalize 14 QPR2's ro.vndk.version == 35
+        // back to 34.
+        if (vndk_version == __ANDROID_API_V__) {
+            vndk_version = __ANDROID_API_U__;
+        }
+        EXPECT_GE(vndk_version, first_vendor_api_level)
+                << "ro.board.api_level is unset and ro.vndk.version is unset or below "
+                   "first vendor API level";
+        return vndk_version;
+    }
+
+    ADD_FAILURE() << "Could not find ro.board.api_level (first_vendor_api_level="
+                  << first_vendor_api_level << ")";
+    return -1;
 }
 
 int get_board_first_api_level_if_available() {
     return ::android::base::GetIntProperty("ro.board.first_api_level", PROPERTY_NOT_FOUND);
-}
-
-std::optional<std::string> should_skip_pre_android_14_qpr3_vsr_test(int min_api_level) {
-    int product_first_api_level = get_product_first_api_level_or_fail();
-
-    // We don't call `get_board_api_level_or_fail` because `ro.board.api_level` may legitimately not
-    // be set prior to Android 14 QPR3.
-    int board_api_level = get_board_api_level_if_available();
-
-    // If `ro.board.api_level` is not set, it means (1) the device is running a version of Android
-    // prior to Android 14 QPR3 and (2) the device doesn't have a GRF SoC. (2) implies that
-    // `ro.board.first_api_level` is also not set and therefore neither property should be used
-    // to determine whether to skip the test.
-    if (board_api_level == PROPERTY_NOT_FOUND) {
-        bool gms_vsr_condition = product_first_api_level >= min_api_level;
-        if (!gms_vsr_condition) {
-            std::ostringstream skip_message;
-            skip_message << "Applies only if product first API level (" << product_first_api_level
-                         << ") is >= " << min_api_level;
-            return skip_message.str();
-        }
-    } else {
-        int board_first_api_level = get_board_first_api_level_if_available();
-        bool gms_vsr_condition = product_first_api_level >= min_api_level &&
-                                 (board_api_level >= min_api_level ||
-                                  board_first_api_level >= min_api_level);
-        if (!gms_vsr_condition) {
-            std::ostringstream skip_message;
-            skip_message << "Applies only if product first API level (" << product_first_api_level
-                         << ") is >= " << min_api_level << " and either board API level ("
-                         << board_api_level << ") or board first API level ("
-                         << board_first_api_level << ") is >= " << min_api_level;
-            return skip_message.str();
-        }
-    }
-    return std::nullopt;
 }
 
 bool is_gsi_image() {
