@@ -284,19 +284,8 @@ std::optional<bool> KeyMintAidlTestBase::isRkpOnly() {
     return property_get_bool("remote_provisioning.tee.rkp_only", false);
 }
 
-bool KeyMintAidlTestBase::Curve25519Supported() {
-    // Strongbox never supports curve 25519.
-    if (SecLevel() == SecurityLevel::STRONGBOX) {
-        return false;
-    }
-
-    // Curve 25519 was included in version 2 of the KeyMint interface.
-    int32_t version = 0;
-    auto status = keymint_->getInterfaceVersion(&version);
-    if (!status.isOk()) {
-        ADD_FAILURE() << "Failed to determine interface version";
-    }
-    return version >= 2;
+bool KeyMintAidlTestBase::Curve25519SupportRequired() {
+    return SecLevel() == SecurityLevel::TRUSTED_ENVIRONMENT && AidlVersion() >= 2;
 }
 
 void KeyMintAidlTestBase::InitializeKeyMint(std::shared_ptr<IKeyMintDevice> keyMint) {
@@ -1485,10 +1474,10 @@ vector<PaddingMode> KeyMintAidlTestBase::InvalidPaddingModes(Algorithm algorithm
     }
 }
 
-vector<EcCurve> KeyMintAidlTestBase::ValidCurves() {
+vector<EcCurve> KeyMintAidlTestBase::RequiredCurves() {
     if (securityLevel_ == SecurityLevel::STRONGBOX) {
         return {EcCurve::P_256};
-    } else if (Curve25519Supported()) {
+    } else if (Curve25519SupportRequired()) {
         return {EcCurve::P_224, EcCurve::P_256, EcCurve::P_384, EcCurve::P_521,
                 EcCurve::CURVE_25519};
     } else {
@@ -1498,21 +1487,6 @@ vector<EcCurve> KeyMintAidlTestBase::ValidCurves() {
                 EcCurve::P_384,
                 EcCurve::P_521,
         };
-    }
-}
-
-vector<EcCurve> KeyMintAidlTestBase::InvalidCurves() {
-    if (SecLevel() == SecurityLevel::STRONGBOX) {
-        // Curve 25519 is not supported, either because:
-        // - KeyMint v1: it's an unknown enum value
-        // - KeyMint v2+: it's not supported by StrongBox.
-        return {EcCurve::P_224, EcCurve::P_384, EcCurve::P_521, EcCurve::CURVE_25519};
-    } else {
-        if (Curve25519Supported()) {
-            return {};
-        } else {
-            return {EcCurve::CURVE_25519};
-        }
     }
 }
 
