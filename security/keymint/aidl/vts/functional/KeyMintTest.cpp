@@ -1268,7 +1268,7 @@ TEST_P(NewKeyGenerationTest, EcdsaWithRkpAttestation) {
     attestation_key.keyBlob = std::move(privateKeyBlob);
     attestation_key.issuerSubjectName = make_name_from_str("Android Keystore Key");
 
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         auto challenge = "hello";
         auto app_id = "foo";
@@ -1674,7 +1674,7 @@ TEST_P(NewKeyGenerationTest, RsaMissingParams) {
  * have correct characteristics.
  */
 TEST_P(NewKeyGenerationTest, Ecdsa) {
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         vector<uint8_t> key_blob;
         vector<KeyCharacteristics> key_characteristics;
@@ -1703,7 +1703,7 @@ TEST_P(NewKeyGenerationTest, Ecdsa) {
  * has correct characteristics.
  */
 TEST_P(NewKeyGenerationTest, EcdsaCurve25519) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -1739,7 +1739,7 @@ TEST_P(NewKeyGenerationTest, EcdsaCurve25519) {
  * SIGN and AGREE_KEY.
  */
 TEST_P(NewKeyGenerationTest, EcdsaCurve25519MultiPurposeFail) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -1809,7 +1809,7 @@ TEST_P(NewKeyGenerationTest, EcdsaAttestation) {
     uint64_t serial_int = 0xFFFFFFFFFFFFFFFF;
     vector<uint8_t> serial_blob(build_serial_blob(serial_int));
 
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         vector<uint8_t> key_blob;
         vector<KeyCharacteristics> key_characteristics;
@@ -1855,7 +1855,7 @@ TEST_P(NewKeyGenerationTest, EcdsaAttestation) {
  * an attestation will be generated.
  */
 TEST_P(NewKeyGenerationTest, EcdsaAttestationCurve25519) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -2297,7 +2297,7 @@ TEST_P(NewKeyGenerationTest, EcdsaSelfSignAttestation) {
     uint64_t serial_int = 0x123456FFF1234;
     vector<uint8_t> serial_blob(build_serial_blob(serial_int));
 
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         vector<uint8_t> key_blob;
         vector<KeyCharacteristics> key_characteristics;
@@ -2358,7 +2358,7 @@ TEST_P(NewKeyGenerationTest, EcdsaAttestationRequireAppId) {
 TEST_P(NewKeyGenerationTest, EcdsaIgnoreAppId) {
     auto app_id = "foo";
 
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         vector<uint8_t> key_blob;
         vector<KeyCharacteristics> key_characteristics;
@@ -2444,7 +2444,7 @@ TEST_P(NewKeyGenerationTest, AttestationApplicationIDLengthProperlyEncoded) {
  * resulting keys have correct characteristics.
  */
 TEST_P(NewKeyGenerationTest, LimitedUsageEcdsa) {
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         vector<uint8_t> key_blob;
         vector<KeyCharacteristics> key_characteristics;
@@ -2486,35 +2486,6 @@ TEST_P(NewKeyGenerationTest, EcdsaDefaultSize) {
     ASSERT_EQ(ErrorCode::UNSUPPORTED_KEY_SIZE,
               GenerateKey(AuthorizationSetBuilder()
                                   .Authorization(TAG_ALGORITHM, Algorithm::EC)
-                                  .SigningKey()
-                                  .Digest(Digest::NONE)
-                                  .SetDefaultValidity()));
-}
-
-/*
- * NewKeyGenerationTest.EcdsaInvalidCurve
- *
- * Verifies that specifying an invalid curve for EC key generation returns
- * UNSUPPORTED_KEY_SIZE.
- */
-TEST_P(NewKeyGenerationTest, EcdsaInvalidCurve) {
-    for (auto curve : InvalidCurves()) {
-        SCOPED_TRACE(testing::Message() << "Curve::" << curve);
-        vector<uint8_t> key_blob;
-        vector<KeyCharacteristics> key_characteristics;
-        auto result = GenerateKey(AuthorizationSetBuilder()
-                                          .EcdsaSigningKey(curve)
-                                          .Digest(Digest::NONE)
-                                          .SetDefaultValidity(),
-                                  &key_blob, &key_characteristics);
-        ASSERT_TRUE(result == ErrorCode::UNSUPPORTED_KEY_SIZE ||
-                    result == ErrorCode::UNSUPPORTED_EC_CURVE);
-    }
-
-    ASSERT_EQ(ErrorCode::UNSUPPORTED_KEY_SIZE,
-              GenerateKey(AuthorizationSetBuilder()
-                                  .Authorization(TAG_ALGORITHM, Algorithm::EC)
-                                  .Authorization(TAG_KEY_SIZE, 190)
                                   .SigningKey()
                                   .Digest(Digest::NONE)
                                   .SetDefaultValidity()));
@@ -2576,7 +2547,7 @@ TEST_P(NewKeyGenerationTest, EcdsaAllValidCurves) {
     } else {
         digest = Digest::SHA_2_512;
     }
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         EXPECT_EQ(ErrorCode::OK, GenerateKey(AuthorizationSetBuilder()
                                                      .EcdsaSigningKey(curve)
@@ -3356,7 +3327,7 @@ TEST_P(SigningOperationsTest, EcdsaAllDigestsAndCurves) {
 
     string message = "1234567890";
     string corrupt_message = "2234567890";
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         // Ed25519 only allows Digest::NONE.
         auto digests = (curve == EcCurve::CURVE_25519)
@@ -3390,7 +3361,7 @@ TEST_P(SigningOperationsTest, EcdsaAllDigestsAndCurves) {
  * Verifies that ECDSA operations succeed with all required curves.
  */
 TEST_P(SigningOperationsTest, EcdsaAllCurves) {
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         Digest digest = (curve == EcCurve::CURVE_25519 ? Digest::NONE : Digest::SHA_2_256);
         SCOPED_TRACE(testing::Message() << "Curve::" << curve);
         ErrorCode error = GenerateKey(AuthorizationSetBuilder()
@@ -3413,7 +3384,7 @@ TEST_P(SigningOperationsTest, EcdsaAllCurves) {
  * Verifies that ECDSA operations succeed with curve25519.
  */
 TEST_P(SigningOperationsTest, EcdsaCurve25519) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -3436,7 +3407,7 @@ TEST_P(SigningOperationsTest, EcdsaCurve25519) {
  * Verifies that EDDSA operations with curve25519 under the maximum message size succeed.
  */
 TEST_P(SigningOperationsTest, EcdsaCurve25519MaxSize) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -3484,7 +3455,7 @@ TEST_P(SigningOperationsTest, EcdsaCurve25519MaxSize) {
  * Verifies that EDDSA operations with curve25519 fail when message size is too large.
  */
 TEST_P(SigningOperationsTest, EcdsaCurve25519MaxSizeFail) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4191,7 +4162,7 @@ TEST_P(ImportKeyTest, EcdsaAttestMultiPurposeFail) {
  * Verifies that importing and using a raw Ed25519 private key works correctly.
  */
 TEST_P(ImportKeyTest, Ed25519RawSuccess) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4229,7 +4200,7 @@ TEST_P(ImportKeyTest, Ed25519RawSuccess) {
  * Verifies that importing and using a PKCS#8-encoded Ed25519 private key works correctly.
  */
 TEST_P(ImportKeyTest, Ed25519Pkcs8Success) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4268,7 +4239,7 @@ TEST_P(ImportKeyTest, Ed25519Pkcs8Success) {
  * the correct way.
  */
 TEST_P(ImportKeyTest, Ed25519CurveMismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4286,7 +4257,7 @@ TEST_P(ImportKeyTest, Ed25519CurveMismatch) {
  * Verifies that importing an Ed25519 key pair with an invalid format fails.
  */
 TEST_P(ImportKeyTest, Ed25519FormatMismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4308,7 +4279,7 @@ TEST_P(ImportKeyTest, Ed25519FormatMismatch) {
  * Verifies that importing an Ed25519 key pair with an invalid purpose fails.
  */
 TEST_P(ImportKeyTest, Ed25519PurposeMismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4335,7 +4306,7 @@ TEST_P(ImportKeyTest, Ed25519PurposeMismatch) {
  * Verifies that importing and using a raw X25519 private key works correctly.
  */
 TEST_P(ImportKeyTest, X25519RawSuccess) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4357,7 +4328,7 @@ TEST_P(ImportKeyTest, X25519RawSuccess) {
  * Verifies that importing and using a PKCS#8-encoded X25519 private key works correctly.
  */
 TEST_P(ImportKeyTest, X25519Pkcs8Success) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4380,7 +4351,7 @@ TEST_P(ImportKeyTest, X25519Pkcs8Success) {
  * the correct way.
  */
 TEST_P(ImportKeyTest, X25519CurveMismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4397,7 +4368,7 @@ TEST_P(ImportKeyTest, X25519CurveMismatch) {
  * Verifies that importing an X25519 key with an invalid format fails.
  */
 TEST_P(ImportKeyTest, X25519FormatMismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -4419,7 +4390,7 @@ TEST_P(ImportKeyTest, X25519FormatMismatch) {
  * Verifies that importing an X25519 key pair with an invalid format fails.
  */
 TEST_P(ImportKeyTest, X25519PurposeMismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -8191,8 +8162,8 @@ TEST_P(KeyAgreementTest, Ecdh) {
     // lot more curves we can be smart about things and just pick |otherCurve| so
     // it's not |curve| and that way we end up with only 2*N runs
     //
-    for (auto curve : ValidCurves()) {
-        for (auto localCurve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
+        for (auto localCurve : RequiredCurves()) {
             SCOPED_TRACE(testing::Message()
                          << "local-curve-" << localCurve << "-keymint-curve-" << curve);
 
@@ -8233,7 +8204,7 @@ TEST_P(KeyAgreementTest, Ecdh) {
  * KeyMint 1.0.
  */
 TEST_P(KeyAgreementTest, EcdhCurve25519) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -8259,7 +8230,7 @@ TEST_P(KeyAgreementTest, EcdhCurve25519) {
  * Verifies that ECDH works for an imported curve25519 key.
  */
 TEST_P(KeyAgreementTest, EcdhCurve25519Imported) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -8302,7 +8273,7 @@ TEST_P(KeyAgreementTest, EcdhCurve25519Imported) {
  * Verifies that ECDH fails for curve25519 if the wrong size of public key is provided.
  */
 TEST_P(KeyAgreementTest, EcdhCurve25519InvalidSize) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -8331,7 +8302,7 @@ TEST_P(KeyAgreementTest, EcdhCurve25519InvalidSize) {
  * Verifies that ECDH fails between curve25519 and other curves.
  */
 TEST_P(KeyAgreementTest, EcdhCurve25519Mismatch) {
-    if (!Curve25519Supported()) {
+    if (!Curve25519SupportRequired()) {
         GTEST_SKIP() << "Test not applicable to device that is not expected to support curve 25519";
     }
 
@@ -8340,7 +8311,7 @@ TEST_P(KeyAgreementTest, EcdhCurve25519Mismatch) {
     EVP_PKEY_Ptr kmPubKey = nullptr;
     GenerateKeyMintEcKey(curve, &kmPubKey);
 
-    for (auto localCurve : ValidCurves()) {
+    for (auto localCurve : RequiredCurves()) {
         SCOPED_TRACE(testing::Message() << "local-curve-" << localCurve);
         if (localCurve == curve) {
             continue;

@@ -687,7 +687,7 @@ TEST_P(AttestKeyTest, MissingChallenge) {
 }
 
 TEST_P(AttestKeyTest, AllEcCurves) {
-    for (auto curve : ValidCurves()) {
+    for (auto curve : RequiredCurves()) {
         /*
          * Create attestation key.
          */

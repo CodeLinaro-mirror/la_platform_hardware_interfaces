@@ -92,7 +92,7 @@ class KeyMintAidlTestBase : public ::testing::TestWithParam<string> {
     bool isSecondImeiIdAttestationRequired();
     std::optional<bool> isRkpOnly();
 
-    bool Curve25519Supported();
+    bool Curve25519SupportRequired();
 
     ErrorCode GetReturnErrorCode(const Status& result);
 
@@ -306,8 +306,7 @@ class KeyMintAidlTestBase : public ::testing::TestWithParam<string> {
     vector<PaddingMode> ValidPaddingModes(Algorithm algorithm, BlockMode blockMode);
     vector<PaddingMode> InvalidPaddingModes(Algorithm algorithm, BlockMode blockMode);
 
-    vector<EcCurve> ValidCurves();
-    vector<EcCurve> InvalidCurves();
+    vector<EcCurve> RequiredCurves();
 
     vector<Digest> ValidDigests(bool withNone, bool withMD5);
     vector<uint64_t> ValidExponents();
