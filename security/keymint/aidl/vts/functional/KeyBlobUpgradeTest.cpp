@@ -204,7 +204,7 @@ class KeyBlobUpgradeTest : public KeyMintAidlTestBase {
     const std::vector<std::string>& keyblob_names() {
         if (SecLevel() == SecurityLevel::STRONGBOX) {
             return keyblob_names_sb;
-        } else if (!Curve25519Supported()) {
+        } else if (!Curve25519SupportRequired()) {
             return keyblob_names_tee_no_25519;
         } else {
             return keyblob_names_tee;
